@@ -1,0 +1,17 @@
+[package]
+name = "copyra-cli"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "copyra"
+path = "src/main.rs"
+
+[dependencies]
+copyra-core.workspace = true
+clap = { version = "4.6", features = ["derive"] }
+ctrlc = "3"
+
+[dev-dependencies]
+tempfile = "3"

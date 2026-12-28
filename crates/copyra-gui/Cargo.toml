@@ -1,0 +1,18 @@
+[package]
+name = "copyra-gui"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+copyra-core.workspace = true
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow"] }
+rfd = "0.18"
+windows = { version = "0.101", features = [
+  "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_DataExchange",
+  "Win32_System_IO", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Pipes", "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+winresource = "0.1"

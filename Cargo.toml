@@ -1,0 +1,22 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+# The installer embeds the finished apps, so a plain `cargo build` leaves it out.
+default-members = ["crates/copyra-core", "crates/copyra-cli", "crates/copyra-gui"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+copyra-core = { path = "crates/copyra-core" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+# Dependencies need no debugging; this keeps development builds quick.
+[profile.dev.package."*"]
+debug = false

@@ -1,0 +1,12 @@
+[package]
+name = "copyra-setup"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+# Built by scripts/package.ps1, once the apps it carries exist.
+
+[dependencies]
+windows = { version = "0.101", features = [
+  "Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
+] }
+windows-registry = "0.101"
