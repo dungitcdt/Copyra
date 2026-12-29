@@ -5,7 +5,7 @@ members = ["crates/*"]
 default-members = ["crates/copyra-core", "crates/copyra-cli", "crates/copyra-gui"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 publish = false
 

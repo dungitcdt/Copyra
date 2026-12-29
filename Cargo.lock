@@ -330,7 +330,7 @@ dependencies = [
 
 [[package]]
 name = "copyra-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "copyra-core",
@@ -340,7 +340,7 @@ dependencies = [
 
 [[package]]
 name = "copyra-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blake3",
  "crossbeam-channel",
@@ -350,7 +350,7 @@ dependencies = [
 
 [[package]]
 name = "copyra-gui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "copyra-core",
  "eframe",
@@ -362,7 +362,7 @@ dependencies = [
 
 [[package]]
 name = "copyra-setup"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "windows",
  "windows-registry",
