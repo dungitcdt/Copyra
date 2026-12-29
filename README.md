@@ -2,6 +2,12 @@
 
 **Blazing-fast file copy for Windows.**
 
+<p>
+  <img src="docs/copying-dark.png" width="430" alt="Copyra copying a file, dark theme">
+  <img src="docs/copying-light.png" width="430" alt="Copyra copying a file, light theme">
+  <img src="docs/question.png" width="430" alt="Copyra asking what to do with files that already exist">
+</p>
+
 Copyra copies files and folders in parallel, with a modern desktop app, an
 entry in Explorer's right-click menu, and a command line tool.
 
