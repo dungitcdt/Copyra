@@ -130,7 +130,6 @@ fn receive(pipe: &mut impl Read) -> Option<Message> {
 fn encode(message: &Message) -> String {
     let (kind, dest, paths) = match message {
         Message::Show => ("show", None, &[][..]),
-        Message::Add(paths, dest) => ("add", dest.as_ref(), &paths[..]),
         Message::Paste(paths, dest) => ("paste", Some(dest), &paths[..]),
         Message::EmptyClipboard => ("empty", None, &[][..]),
     };
@@ -149,7 +148,6 @@ fn decode(text: &str) -> Option<Message> {
     Some(match kind {
         "show" => Message::Show,
         "empty" => Message::EmptyClipboard,
-        "add" => Message::Add(paths, (!dest.is_empty()).then(|| dest.into())),
         "paste" => Message::Paste(paths, dest.into()),
         _ => return None,
     })
@@ -164,8 +162,6 @@ mod tests {
         for m in [
             Message::Show,
             Message::EmptyClipboard,
-            Message::Add(vec![r"C:\tệp 1".into(), "D:\\".into()], None),
-            Message::Add(vec![], Some("E:\\".into())),
             Message::Paste(vec![r"C:\a".into()], r"D:\b".into()),
         ] {
             let text = encode(&m);

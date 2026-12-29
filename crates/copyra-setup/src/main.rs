@@ -25,16 +25,15 @@ const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Co
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const CLASSES: &str = r"Software\Classes";
 const PASTE: (&str, &str) = ("Copyra.Paste", "Dán bằng Copyra");
-const COPY: (&str, &str) = ("Copyra.Copy", "Copy bằng Copyra…");
+/// Entries of earlier versions, to be removed.
+const OLD_MENUS: [&str; 2] = [r"Directory\shell\Copyra.Copy", r"*\shell\Copyra.Copy"];
 
 /// Where each menu entry goes, and how Explorer names the item clicked.
 /// The dot keeps `D:\` from ending in `\"`, which would swallow the quote.
-const MENUS: [(&str, (&str, &str), &str); 5] = [
+const MENUS: [(&str, (&str, &str), &str); 3] = [
     (r"Directory\Background", PASTE, r#"--paste "%V\.""#),
     ("Directory", PASTE, r#"--paste "%1\.""#),
     ("Drive", PASTE, r#"--paste "%1\.""#),
-    ("Directory", COPY, r#""%1""#),
-    ("*", COPY, r#""%1""#),
 ];
 
 fn folder(variable: &str) -> Result<PathBuf> {
@@ -121,6 +120,7 @@ fn install_files() -> Result<()> {
 
     create_shortcut(&shortcut()?, &gui)?;
 
+    remove_old_menus();
     for (class, (verb, text), arguments) in MENUS {
         let key = CURRENT_USER.create(format!(r"{CLASSES}\{class}\shell\{verb}"))?;
         key.set_string("", text)?;
@@ -166,6 +166,7 @@ fn uninstall_files() -> Result<()> {
     for (class, (verb, _), _) in MENUS {
         let _ = CURRENT_USER.remove_tree(format!(r"{CLASSES}\{class}\shell\{verb}"));
     }
+    remove_old_menus();
     let _ = CURRENT_USER.remove_tree(UNINSTALL);
     let _ = fs::remove_file(shortcut()?);
     refresh_explorer();
@@ -186,6 +187,12 @@ fn uninstall_files() -> Result<()> {
             .spawn()?;
     }
     Ok(())
+}
+
+fn remove_old_menus() {
+    for path in OLD_MENUS {
+        let _ = CURRENT_USER.remove_tree(format!(r"{CLASSES}\{path}"));
+    }
 }
 
 fn create_shortcut(at: &Path, target: &Path) -> Result<()> {

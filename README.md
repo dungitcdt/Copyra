@@ -19,7 +19,7 @@ that need administrator rights, and pasting with the toolbar or the regular
 menu entry. Ctrl+Z does not undo what Copyra copied.
 
 You can also right-click a folder and choose **Dán bằng Copyra** (on Windows 11
-under *Show more options*, Shift+F10), or drop files on Copyra's window.
+under *Show more options*, Shift+F10).
 
 ```powershell
 copyra D:\Photos E:\Backup            # copies into E:\Backup\Photos
@@ -50,3 +50,6 @@ powershell -ExecutionPolicy Bypass -File scripts\bench.ps1 -From C: -To E: -Kind
   or more carry on where they stopped if Copyra was killed.
 - A power cut can still damage files that Windows had not yet written to disk.
   `copyra --flush` prevents that, at a large cost in speed.
+
+The app uses the font [Be Vietnam Pro](crates/copyra-gui/assets/be-vietnam-pro),
+licensed under the SIL Open Font License.

@@ -8,6 +8,7 @@ mod instance;
 mod settings;
 mod theme;
 mod widgets;
+mod window;
 
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, mpsc};
@@ -15,31 +16,23 @@ use std::sync::{Arc, OnceLock, mpsc};
 use app::Message;
 use eframe::egui::{IconData, Theme, ViewportBuilder};
 
-/// - `copyra-gui [NGUỒN]... [--to ĐÍCH]` fills in the form
+/// - `copyra-gui` opens the window
 /// - `copyra-gui --agent` watches for Ctrl+V in Explorer
 /// - `copyra-gui --ctrl-v on|off` turns that on or off
 /// - `copyra-gui --paste ĐÍCH` copies what is on the clipboard right away
 fn arguments() -> Message {
-    let full = |p: PathBuf| std::path::absolute(&p).unwrap_or(p);
-    let (mut sources, mut dest) = (Vec::new(), None);
     let mut args = std::env::args_os().skip(1);
-    while let Some(arg) = args.next() {
-        if arg == "--to" {
-            dest = args.next().map(|p| full(p.into()));
-        } else if arg == "--paste" {
-            let files = clipboard::copied().files;
-            return match args.next() {
-                Some(dir) if !files.is_empty() => Message::Paste(files, full(dir.into())),
-                _ => Message::EmptyClipboard,
-            };
-        } else {
-            sources.push(full(arg.into()));
-        }
-    }
-    if sources.is_empty() && dest.is_none() {
+    if args.next().is_none_or(|a| a != "--paste") {
         return Message::Show;
     }
-    Message::Add(sources, dest)
+    let files = clipboard::copied().files;
+    match args.next().map(PathBuf::from) {
+        Some(dir) if !files.is_empty() => {
+            let dir = std::path::absolute(&dir).unwrap_or(dir);
+            Message::Paste(files, dir)
+        }
+        _ => Message::EmptyClipboard,
+    }
 }
 
 fn main() -> eframe::Result {
@@ -80,8 +73,10 @@ fn main() -> eframe::Result {
         viewport: ViewportBuilder::default()
             .with_title("Copyra")
             .with_icon(icon)
-            .with_inner_size([460.0, 446.0])
-            .with_min_inner_size([400.0, 396.0]),
+            .with_inner_size([app::WIDTH, app::HEIGHT])
+            .with_decorations(false)
+            .with_resizable(false)
+            .with_maximize_button(false),
         centered: true,
         ..Default::default()
     };
@@ -92,6 +87,7 @@ fn main() -> eframe::Result {
             theme::install(&cc.egui_ctx);
             cc.egui_ctx
                 .set_theme(if dark { Theme::Dark } else { Theme::Light });
+            app.window = window::Window::new(cc);
             let _ = context.set(cc.egui_ctx.clone());
             Ok(Box::new(app))
         }),

@@ -1,27 +1,40 @@
 use std::sync::Arc;
 
+use eframe::egui::epaint::FontColorTransferFunction;
 use eframe::egui::{
     Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Theme, Ui, Visuals,
 };
 
+// The thin strokes of the regular weight look ragged at these sizes.
+const MEDIUM: &[u8] = include_bytes!("../assets/be-vietnam-pro/BeVietnamPro-Medium.ttf");
+const SEMIBOLD: &[u8] = include_bytes!("../assets/be-vietnam-pro/BeVietnamPro-SemiBold.ttf");
+
 pub struct Palette {
     pub window: Color32,
     pub card: Color32,
-    /// Buttons and fields, a little darker than what is around them.
     pub control: Color32,
     pub control_hover: Color32,
     /// The chosen part of a segmented control.
     pub raised: Color32,
-    /// Borders: three sides, and the brighter bottom one that catches light.
+    /// Borders: three sides, and the slightly brighter bottom one.
     pub border: Color32,
-    pub card_lit: Color32,
-    pub control_lit: Color32,
-    pub control_lit_hover: Color32,
+    pub lit: Color32,
     pub text: Color32,
     pub muted: Color32,
+    /// Large figures that mean nothing yet.
+    pub dim: Color32,
+    /// Orange that is readable as text and lines.
     pub accent: Color32,
+    /// The main button and what is written on it.
+    pub primary: Color32,
+    pub primary_hover: Color32,
+    pub on_primary: Color32,
+    /// The round sign of the destination.
+    pub badge: Color32,
+    pub on_badge: Color32,
     /// The empty part of a progress bar.
     pub track: Color32,
+    pub good: Color32,
     pub danger: Color32,
 }
 
@@ -30,37 +43,47 @@ const fn rgb(hex: u32) -> Color32 {
 }
 
 const LIGHT: Palette = Palette {
-    window: rgb(0xE9E9EB),
-    card: rgb(0xF3F3F4),
-    control: rgb(0xDCDCDF),
-    control_hover: rgb(0xD3D3D7),
-    raised: rgb(0xF6F6F7),
-    border: rgb(0xCBCBCF),
-    card_lit: rgb(0xFFFFFF),
-    control_lit: rgb(0xFFFFFF),
-    control_lit_hover: rgb(0xFFFFFF),
-    text: rgb(0x1D1D20),
-    muted: rgb(0x5E5E65),
-    accent: rgb(0x0A8F7C),
-    track: rgb(0xD0D0D4),
-    danger: rgb(0xB92B2B),
+    window: rgb(0xF0F0F3),
+    card: rgb(0xFFFFFF),
+    control: rgb(0xE6E6EA),
+    control_hover: rgb(0xDCDCE1),
+    raised: rgb(0xFFFFFF),
+    border: rgb(0xD5D5DB),
+    lit: rgb(0xBDBDC5),
+    text: rgb(0x17181C),
+    muted: rgb(0x656872),
+    dim: rgb(0x9A9DA6),
+    accent: rgb(0xD0440F),
+    primary: rgb(0xFF6128),
+    primary_hover: rgb(0xFF7743),
+    on_primary: rgb(0x1E0D06),
+    badge: rgb(0x2A2C34),
+    on_badge: rgb(0xF4F4F6),
+    track: rgb(0xE3E3E8),
+    good: rgb(0x12805A),
+    danger: rgb(0xC0263C),
 };
 
 const DARK: Palette = Palette {
-    window: rgb(0x2B2B2D),
-    card: rgb(0x333336),
-    control: rgb(0x222224),
-    control_hover: rgb(0x1D1D1F),
-    raised: rgb(0x3E3E42),
-    border: rgb(0x3D3D41),
-    card_lit: rgb(0x5C5C62),
-    control_lit: rgb(0x8A8A92),
-    control_lit_hover: rgb(0xB4B4BC),
-    text: rgb(0xF0F0F2),
-    muted: rgb(0xA6A6AE),
-    accent: rgb(0x2EE6C5),
-    track: rgb(0x4A4A4F),
-    danger: rgb(0xFF8F87),
+    window: rgb(0x111215),
+    card: rgb(0x1F2027),
+    control: rgb(0x17181C),
+    control_hover: rgb(0x24262D),
+    raised: rgb(0x2E3039),
+    border: rgb(0x292B32),
+    lit: rgb(0x474A55),
+    text: rgb(0xF4F4F7),
+    muted: rgb(0x8D909B),
+    dim: rgb(0x5D616D),
+    accent: rgb(0xFF6128),
+    primary: rgb(0xFF6128),
+    primary_hover: rgb(0xFF7743),
+    on_primary: rgb(0x1E0D06),
+    badge: rgb(0xE9E9EE),
+    on_badge: rgb(0x17181C),
+    track: rgb(0x343640),
+    good: rgb(0x4ADE9C),
+    danger: rgb(0xFF7285),
 };
 
 pub fn palette(ui: &Ui) -> &'static Palette {
@@ -71,7 +94,7 @@ pub fn palette(ui: &Ui) -> &'static Palette {
     }
 }
 
-pub fn regular(size: f32) -> FontId {
+pub fn body(size: f32) -> FontId {
     FontId::proportional(size)
 }
 
@@ -88,40 +111,38 @@ pub mod glyph {
     pub const FILE: &str = "\u{E8A5}";
     pub const FOLDER: &str = "\u{E8B7}";
     pub const CLOSE: &str = "\u{E711}";
-    pub const DOWNLOAD: &str = "\u{E896}";
-    pub const SUN: &str = "\u{E706}";
-    pub const MOON: &str = "\u{E708}";
+    pub const ARROW_RIGHT: &str = "\u{E72A}";
+    pub const MINIMIZE: &str = "\u{E921}";
+    pub const SETTINGS: &str = "\u{E713}";
     pub const CHECK: &str = "\u{E73E}";
 }
 
 pub fn install(ctx: &Context) {
     let mut fonts = FontDefinitions::default();
+    let fallback = fonts.families[&FontFamily::Proportional].clone();
+    for (family, name, data) in [
+        (FontFamily::Proportional, "medium", MEDIUM),
+        (FontFamily::Name("semibold".into()), "semibold", SEMIBOLD),
+    ] {
+        let data = Arc::new(FontData::from_static(data));
+        fonts.font_data.insert(name.into(), data);
+        let names = std::iter::once(name.to_owned()).chain(fallback.iter().cloned());
+        fonts.families.insert(family, names.collect());
+    }
+    // The signs come from Windows; without them the fallback has a few.
     let dir = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
     let dir = std::path::Path::new(&dir).join("Fonts");
-    let fallback = fonts.families[&FontFamily::Proportional].clone();
-    for (family, files) in [
-        (FontFamily::Proportional, &["segoeui.ttf"][..]),
-        (
-            FontFamily::Name("semibold".into()),
-            &["seguisb.ttf", "segoeui.ttf"],
-        ),
-        (
-            FontFamily::Name("icons".into()),
-            &["SegoeIcons.ttf", "segmdl2.ttf"],
-        ),
-    ] {
-        let mut names = Vec::new();
-        for file in files {
-            if let Ok(data) = std::fs::read(dir.join(file)) {
-                fonts
-                    .font_data
-                    .insert((*file).into(), Arc::new(FontData::from_owned(data)));
-                names.push((*file).to_owned());
-            }
+    let mut names = fallback;
+    for file in ["segmdl2.ttf", "SegoeIcons.ttf"] {
+        if let Ok(data) = std::fs::read(dir.join(file)) {
+            let data = Arc::new(FontData::from_owned(data));
+            fonts.font_data.insert(file.into(), data);
+            names.insert(0, file.into());
         }
-        names.extend(fallback.iter().cloned());
-        fonts.families.insert(family, names);
     }
+    fonts
+        .families
+        .insert(FontFamily::Name("icons".into()), names);
     ctx.set_fonts(fonts);
 
     for (theme, p) in [(Theme::Light, &LIGHT), (Theme::Dark, &DARK)] {
@@ -135,6 +156,13 @@ pub fn install(ctx: &Context) {
         v.selection.bg_fill = p.accent.gamma_multiply(0.35);
         v.selection.stroke.color = p.text;
         v.text_cursor.stroke.color = p.accent;
+        // Hinting bends curves to the pixel grid; without it they stay round.
+        v.text_options.font_hinting = false;
+        if theme == Theme::Dark {
+            // The default makes bright text bolder by hardening its soft edges,
+            // which looks jagged at small sizes.
+            v.text_options.color_transfer_function = FontColorTransferFunction::Gamma(0.75);
+        }
         ctx.set_visuals_of(theme, v);
     }
     ctx.all_styles_mut(|s| {
