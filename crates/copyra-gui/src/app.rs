@@ -335,8 +335,12 @@ impl Copyra {
         let p = palette(ui);
         card(ui, false, None, |ui| {
             let mut ctrl_v = self.ctrl_v;
-            checkbox(ui, &mut ctrl_v, "Dùng Copyra khi bấm Ctrl+V trong Explorer")
-                .on_hover_text("Copyra chạy nền cùng Windows. Ctrl+X vẫn do Explorer xử lý");
+            checkbox(
+                ui,
+                &mut ctrl_v,
+                "Dùng Copyra khi bấm Ctrl+V trong Explorer, Glint",
+            )
+            .on_hover_text("Copyra chạy nền cùng Windows. Ctrl+X vẫn do Explorer hoặc Glint xử lý");
             if ctrl_v != self.ctrl_v {
                 self.set_ctrl_v(ctrl_v);
             }

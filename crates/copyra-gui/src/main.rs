@@ -3,6 +3,7 @@
 mod agent;
 mod app;
 mod clipboard;
+mod glint;
 mod icon;
 mod instance;
 mod settings;

@@ -4,53 +4,134 @@ use std::path::PathBuf;
 use std::thread::sleep;
 use std::time::Duration;
 
-use windows::Win32::Foundation::HGLOBAL;
-use windows::Win32::System::DataExchange::{
-    CloseClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW,
-};
-use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
-use windows::Win32::System::Ole::{CF_HDROP, DROPEFFECT_MOVE};
-use windows::Win32::UI::Shell::{CFSTR_PREFERREDDROPEFFECT, DragQueryFileW, HDROP};
+use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};
+use windows::Win32::System::DataExchange::*;
+use windows::Win32::System::Memory::*;
+use windows::Win32::System::Ole::{CF_HDROP, CF_UNICODETEXT, DROPEFFECT_MOVE};
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, HWND_MESSAGE};
+use windows::core::w;
 
 #[derive(Default)]
 pub struct Copied {
     pub files: Vec<PathBuf>,
     /// Ctrl+X: they should be moved, not copied.
     pub cut: bool,
+    /// The data as it was, to put it back.
+    pub raw: Vec<(u32, Vec<u8>)>,
 }
 
 /// The files and folders copied or cut in Explorer.
 pub fn copied() -> Copied {
-    // Another program may be using the clipboard for a moment.
-    // SAFETY: opened without an owner window and closed below.
-    let open = (0..20).any(|_| {
-        let ok = unsafe { OpenClipboard(None) }.is_ok();
-        if !ok {
-            sleep(Duration::from_millis(25));
-        }
-        ok
-    });
-    if !open {
+    if !open(None) {
         return Copied::default();
     }
-    // SAFETY: the clipboard stays open while its data is read, and the effect
-    // is a number of four bytes, checked against the size of the data.
+    // SAFETY: the clipboard stays open while its data is read.
     unsafe {
         let files = match GetClipboardData(u32::from(CF_HDROP.0)) {
             Ok(data) => names(HDROP(data.0)),
             Err(_) => Vec::new(),
         };
         let format = RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT);
-        let cut = GetClipboardData(format).is_ok_and(|data| {
-            let data = HGLOBAL(data.0);
-            let at = GlobalLock(data).cast::<u32>();
-            let fits = !at.is_null() && GlobalSize(data) >= size_of::<u32>();
-            let cut = fits && at.read_unaligned() & DROPEFFECT_MOVE.0 != 0;
-            let _ = GlobalUnlock(data);
-            cut
-        });
+        let effect = bytes(format);
+        let effect = effect.as_deref().and_then(|e| e.first_chunk());
+        let cut = effect.is_some_and(|e| u32::from_le_bytes(*e) & DROPEFFECT_MOVE.0 != 0);
+        let ids = RegisterClipboardFormatW(CFSTR_SHELLIDLIST);
+        let raw = [u32::from(CF_HDROP.0), ids, format]
+            .into_iter()
+            .filter_map(|f| Some((f, bytes(f)?)))
+            .collect();
         let _ = CloseClipboard();
-        Copied { files, cut }
+        Copied { files, cut, raw }
+    }
+}
+
+/// The text on the clipboard.
+pub fn text() -> Option<String> {
+    if !open(None) {
+        return None;
+    }
+    // SAFETY: the clipboard stays open while its data is read.
+    let bytes = unsafe {
+        let bytes = bytes(u32::from(CF_UNICODETEXT.0));
+        let _ = CloseClipboard();
+        bytes?
+    };
+    let units = bytes.as_chunks().0.iter().map(|c| u16::from_le_bytes(*c));
+    let text: Vec<u16> = units.take_while(|u| *u != 0).collect();
+    String::from_utf16(&text).ok()
+}
+
+/// Replaces what is on the clipboard by what was copied before.
+pub fn put_back(copied: &Copied) {
+    // SAFETY: the window lives until the end, as the clipboard needs an owner
+    // to be filled. Memory given to the clipboard is freed by it; what it
+    // refuses is freed here.
+    unsafe {
+        let Ok(owner) = CreateWindowExW(
+            Default::default(),
+            w!("STATIC"),
+            None,
+            Default::default(),
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            None,
+            None,
+        ) else {
+            return;
+        };
+        if open(Some(owner)) {
+            let _ = EmptyClipboard();
+            for (format, bytes) in &copied.raw {
+                let Ok(memory) = GlobalAlloc(GMEM_MOVEABLE, bytes.len()) else {
+                    continue;
+                };
+                let at = GlobalLock(memory).cast::<u8>();
+                if !at.is_null() {
+                    at.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len());
+                    let _ = GlobalUnlock(memory);
+                }
+                if SetClipboardData(*format, Some(HANDLE(memory.0))).is_err() {
+                    let _ = GlobalFree(Some(memory));
+                }
+            }
+            let _ = CloseClipboard();
+        }
+        let _ = DestroyWindow(owner);
+    }
+}
+
+/// Opens the clipboard, which another program may be using for a moment.
+fn open(owner: Option<HWND>) -> bool {
+    (0..20).any(|_| {
+        // SAFETY: closed again by whoever called this.
+        let ok = unsafe { OpenClipboard(owner) }.is_ok();
+        if !ok {
+            sleep(Duration::from_millis(25));
+        }
+        ok
+    })
+}
+
+/// A copy of what the clipboard has in a format that is kept in plain memory.
+///
+/// # Safety
+/// The clipboard must be open, and the format of that kind.
+unsafe fn bytes(format: u32) -> Option<Vec<u8>> {
+    // SAFETY: by contract; the size is that of the memory.
+    unsafe {
+        let memory = HGLOBAL(GetClipboardData(format).ok()?.0);
+        let at = GlobalLock(memory).cast::<u8>();
+        if at.is_null() {
+            return None;
+        }
+        let bytes = std::slice::from_raw_parts(at, GlobalSize(memory)).to_vec();
+        let _ = GlobalUnlock(memory);
+        Some(bytes)
     }
 }
 
@@ -73,9 +154,6 @@ unsafe fn names(drop: HDROP) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::Foundation::GlobalFree;
-    use windows::Win32::System::Memory::*;
-    use windows::Win32::UI::Shell::DROPFILES;
 
     #[test]
     fn reads_file_lists() {

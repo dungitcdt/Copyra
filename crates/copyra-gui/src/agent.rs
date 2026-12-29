@@ -1,5 +1,5 @@
-//! The background half: sees Ctrl+V in Explorer's file lists and hands the
-//! paste to Copyra. Whatever Copyra should not handle goes back to Explorer.
+//! The background half: sees Ctrl+V in Explorer's file lists and in Glint, and hands the
+//! paste to Copyra. Whatever Copyra should not handle goes back to them.
 
 use std::cell::Cell;
 use std::ffi::OsString;
@@ -24,6 +24,7 @@ use windows::core::{Interface, PCWSTR, w};
 use windows_registry::CURRENT_USER;
 
 use crate::clipboard::{self, Copied};
+use crate::glint;
 
 /// Exists for as long as the agent runs; setting it asks the agent to stop.
 const STOP: PCWSTR = w!(r"Local\CopyraAgentStop");
@@ -75,7 +76,13 @@ fn stop() {
 /// A Ctrl+V that was kept from Explorer.
 struct Paste {
     window: HWND,
-    view: HWND,
+    place: Place,
+}
+
+enum Place {
+    /// A file list of Explorer.
+    Explorer(HWND),
+    Glint,
 }
 
 // SAFETY: window handles are plain numbers, valid in every thread.
@@ -171,8 +178,14 @@ fn is_held(key: VIRTUAL_KEY) -> bool {
 fn file_list() -> Option<Paste> {
     // SAFETY: only queries, with a structure of the size it states.
     unsafe {
+        IsClipboardFormatAvailable(u32::from(CF_HDROP.0)).ok()?;
         let window = GetForegroundWindow();
-        if !["CabinetWClass", "Progman", "WorkerW"].contains(&class(window).as_str()) {
+        let class_name = class(window);
+        if class_name == glint::CLASS && glint::is_glint(window) {
+            let place = Place::Glint;
+            return Some(Paste { window, place });
+        }
+        if !["CabinetWClass", "Progman", "WorkerW"].contains(&class_name.as_str()) {
             return None;
         }
         let mut info = GUITHREADINFO {
@@ -184,8 +197,8 @@ fn file_list() -> Option<Paste> {
         if class(view) != "SHELLDLL_DefView" {
             return None;
         }
-        IsClipboardFormatAvailable(u32::from(CF_HDROP.0)).ok()?;
-        Some(Paste { window, view })
+        let place = Place::Explorer(view);
+        Some(Paste { window, place })
     }
 }
 
@@ -199,7 +212,11 @@ fn class(window: HWND) -> String {
 fn work(pastes: Receiver<Paste>) {
     for paste in pastes {
         let copied = clipboard::copied();
-        let dest = folder_of(paste.view).filter(|dest| suits(&copied, dest));
+        let dest = if copied.cut || copied.files.is_empty() {
+            None
+        } else {
+            folder_of(&paste, &copied).filter(|dest| suits(&copied, dest))
+        };
         let started = dest.is_some_and(|dest| {
             // Windows lets a program open windows in front only if it was the
             // last to receive input, so press a key that does nothing.
@@ -247,14 +264,16 @@ fn writable(dir: &Path) -> bool {
             .is_ok()
 }
 
-/// The folder shown by one of Explorer's file lists, unless it is a virtual
-/// one such as "This PC".
-fn folder_of(view: HWND) -> Option<PathBuf> {
+/// The folder that is open, unless it is a virtual one such as "This PC".
+fn folder_of(paste: &Paste, copied: &Copied) -> Option<PathBuf> {
     // SAFETY: COM is initialised around its use, and every interface is
     // released before that ends.
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()?;
-        let folder = find_folder(view);
+        let folder = match paste.place {
+            Place::Explorer(view) => find_folder(view),
+            Place::Glint => glint::open_folder(paste.window, copied),
+        };
         CoUninitialize();
         folder
     }
@@ -288,7 +307,7 @@ unsafe fn find_folder(view: HWND) -> Option<PathBuf> {
     }
 }
 
-/// Lets Explorer have the Ctrl+V after all.
+/// Lets the file manager have the Ctrl+V after all.
 fn give_back(paste: &Paste) {
     // SAFETY: only a query.
     if unsafe { GetForegroundWindow() } != paste.window {
@@ -340,6 +359,7 @@ mod tests {
         let copied = |cut, names: &[&str]| Copied {
             cut,
             files: names.iter().map(|n| from.join(n)).collect(),
+            ..Default::default()
         };
 
         assert!(suits(&copied(false, &["a.txt", "dir"]), &to));

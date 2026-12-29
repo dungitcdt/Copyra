@@ -9,12 +9,16 @@ entry in Explorer's right-click menu, and a command line tool.
 
 ## Use
 
-Once installed, Ctrl+C and Ctrl+V in Explorer copy with Copyra. Short copies
-finish without a window; longer ones show their progress, and Copyra asks what
-to do when files already exist. A small background process watches for Ctrl+V in
-Explorer's file lists only; turn it off in Copyra's window.
+Once installed, Ctrl+C and Ctrl+V in Explorer or Glint copy with Copyra. Short
+copies finish without a window; longer ones show their progress, and Copyra asks
+what to do when files already exist. A small background process watches for
+Ctrl+V in the file lists of these two only; turn it off in Copyra's window.
 
-Still done by Explorer: moving (Ctrl+X), duplicating within a folder, folders
+Glint does not tell which folder is open, so Copyra presses its "Copy folder
+path" button and then puts the clipboard back. This needs Glint in English and a
+single pane; otherwise Glint pastes by itself.
+
+Still done by Explorer or Glint: moving (Ctrl+X), duplicating within a folder, folders
 that need administrator rights, and pasting with the toolbar or the regular
 menu entry. Ctrl+Z does not undo what Copyra copied.
 
