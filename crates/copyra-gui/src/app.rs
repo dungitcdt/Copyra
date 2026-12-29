@@ -472,7 +472,7 @@ fn footer(ui: &mut Ui, note: &str, color: Color32, buttons: impl FnOnce(&mut Ui)
             ui.add_space(2.0);
             let mut job = LayoutJob::simple(note.into(), body(9.5), color, ui.available_width());
             job.wrap.max_rows = 2;
-            ui.add(Label::new(job)).on_hover_text(note);
+            ui.add(Label::new(job).wrap()).on_hover_text(note);
         });
     });
 }
