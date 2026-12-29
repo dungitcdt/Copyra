@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
+use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use copyra_core::{
@@ -11,6 +12,8 @@ use eframe::egui::{
     ViewportCommand, vec2,
 };
 
+use crate::agent;
+use crate::instance::Closed;
 use crate::settings::Settings;
 use crate::theme::{glyph, icon, palette, regular, semibold};
 use crate::widgets::{
@@ -31,6 +34,12 @@ pub enum Message {
     Show,
 }
 
+const CHOICES: [(Conflict, &str); 3] = [
+    (Conflict::Skip, "Bỏ qua"),
+    (Conflict::Newer, "Ghi đè nếu mới hơn"),
+    (Conflict::Overwrite, "Luôn ghi đè"),
+];
+
 struct Source {
     path: PathBuf,
     is_dir: bool,
@@ -50,6 +59,8 @@ struct Ended {
 }
 
 enum State {
+    /// Some of the sources, named here, already exist in the destination.
+    Asking(String),
     Waiting(Option<Pending>),
     Running(Box<Running>),
     Ended(Box<Ended>),
@@ -67,6 +78,7 @@ struct Item {
 enum Action {
     Remove(usize),
     Continue(usize),
+    Answer(usize, Conflict),
 }
 
 #[derive(PartialEq)]
@@ -83,12 +95,17 @@ pub struct Copyra {
     view: View,
     settings: Settings,
     messages: Receiver<Message>,
+    closed: Closed,
+    /// Opened only to paste: closes by itself once all went well.
+    passing: bool,
+    /// Whether Ctrl+V in Explorer goes to Copyra.
+    ctrl_v: bool,
     asking_to_close: bool,
     closing: bool,
 }
 
 impl Copyra {
-    pub fn new(settings: Settings, messages: Receiver<Message>) -> Self {
+    pub fn new(settings: Settings, messages: Receiver<Message>, closed: Closed) -> Self {
         let left_over = default_dir().map_or(Vec::new(), |dir| pending(&dir));
         let queue: Vec<_> = left_over
             .into_iter()
@@ -109,12 +126,63 @@ impl Copyra {
             queue,
             settings,
             messages,
+            closed,
+            passing: false,
+            ctrl_v: agent::enabled(),
             asking_to_close: false,
             closing: false,
         }
     }
 
+    /// Takes the request the app was started with. Returns `true` if it was a
+    /// short copy that is done already, so that no window is needed.
+    pub fn begin(&mut self, message: Message) -> bool {
+        self.passing = matches!(message, Message::Paste(..));
+        self.receive(message);
+        let until = Instant::now() + Duration::from_millis(500);
+        while self.passing && Instant::now() < until {
+            self.advance();
+            if self.all_well() {
+                return self.leave();
+            }
+            if self.running().is_none() {
+                break;
+            }
+            sleep(Duration::from_millis(5));
+        }
+        false
+    }
+
+    /// Whether everything was copied and there is nothing to tell.
+    fn all_well(&self) -> bool {
+        self.queue.iter().all(|i| match &i.state {
+            State::Ended(e) => {
+                let p = &e.progress;
+                !p.cancelled && p.failed == 0 && p.skipped_links == 0
+            }
+            State::Interrupted(_) => true,
+            _ => false,
+        })
+    }
+
+    /// Stops taking requests, unless one has just come in.
+    fn leave(&mut self) -> bool {
+        let closed = self.closed.clone();
+        let mut closed = closed.lock().unwrap();
+        match self.messages.try_recv() {
+            Ok(message) => {
+                self.receive(message);
+                false
+            }
+            Err(_) => {
+                *closed = true;
+                true
+            }
+        }
+    }
+
     fn receive(&mut self, message: Message) {
+        self.passing &= matches!(message, Message::Paste(..));
         match message {
             Message::Add(paths, dest) => {
                 self.add(paths);
@@ -123,7 +191,21 @@ impl Copyra {
                 }
                 self.view = View::Setup;
             }
-            Message::Paste(sources, dest) => self.enqueue(sources, dest),
+            Message::Paste(sources, dest) => {
+                let there: Vec<_> = sources
+                    .iter()
+                    .filter_map(|s| Some((s, dest.join(s.file_name()?))))
+                    .filter(|(s, to)| *s != to && to.symlink_metadata().is_ok())
+                    .map(|(s, _)| format!("\"{}\"", name(s)))
+                    .collect();
+                self.enqueue(sources, dest);
+                if let (Some(first), Some(item)) = (there.first(), self.queue.last_mut()) {
+                    item.state = State::Asking(match there.len() {
+                        1 => first.clone(),
+                        n => format!("{first} và {} mục khác", n - 1),
+                    });
+                }
+            }
             Message::EmptyClipboard => {
                 let text = "Clipboard chưa có file nào. Hãy chọn file trong Explorer, bấm Ctrl+C rồi thử lại.";
                 self.error = Some(text.into());
@@ -169,6 +251,7 @@ impl Copyra {
             self.error = Some("Hãy nhập đường dẫn đích đầy đủ, ví dụ D:\\Sao lưu".into());
             return;
         }
+        self.passing = false;
         let sources = self.sources.drain(..).map(|s| s.path).collect();
         self.enqueue(sources, dest);
     }
@@ -234,6 +317,11 @@ impl Copyra {
                 }
                 _ => {}
             },
+            Action::Answer(i, conflict) => {
+                let item = &mut self.queue[i];
+                item.request.options.conflict = conflict;
+                item.state = State::Waiting(None);
+            }
             Action::Continue(i) => {
                 let item = &mut self.queue[i];
                 let previous = match &item.state {
@@ -280,7 +368,7 @@ impl Copyra {
         let hovering = ui.input(|i| !i.raw.hovered_files.is_empty());
 
         // Everything under the source card has a fixed height; the card takes the rest.
-        let below = 182.0 + if self.error.is_some() { 38.0 } else { 0.0 };
+        let below = 208.0 + if self.error.is_some() { 38.0 } else { 0.0 };
         let height = (ui.available_height() - below).max(110.0);
         card(ui, hovering, |ui| {
             ui.set_height(height - 2.0 * f32::from(CARD_MARGIN));
@@ -306,18 +394,20 @@ impl Copyra {
 
         ui.add_space(2.0);
         label(ui, "Khi file đã có ở đích", semibold(12.0), p.text);
-        segmented(
-            ui,
-            &mut self.settings.conflict,
-            &[
-                (Conflict::Skip, "Bỏ qua"),
-                (Conflict::Newer, "Ghi đè nếu mới hơn"),
-                (Conflict::Overwrite, "Luôn ghi đè"),
-            ],
-        );
+        segmented(ui, &mut self.settings.conflict, &CHOICES);
         let text = "Kiểm tra lại từng file sau khi copy (chậm hơn)";
         checkbox(ui, &mut self.settings.verify, text)
             .on_hover_text("Đọc lại file từ ổ đĩa và so hash BLAKE3 với file gốc");
+        let mut ctrl_v = self.ctrl_v;
+        let text = "Dùng Copyra khi bấm Ctrl+V trong Explorer";
+        checkbox(ui, &mut ctrl_v, text)
+            .on_hover_text("Copyra chạy nền cùng Windows. Ctrl+X vẫn do Explorer xử lý");
+        if ctrl_v != self.ctrl_v {
+            if let Err(e) = agent::set_enabled(ctrl_v) {
+                self.error = Some(format!("Không đổi được cách xử lý Ctrl+V: {e}"));
+            }
+            self.ctrl_v = agent::enabled();
+        }
 
         if let Some(error) = &self.error {
             paragraph(ui, error, p.danger);
@@ -518,6 +608,20 @@ impl Item {
             });
         });
         match &mut self.state {
+            State::Asking(names) => {
+                paragraph(
+                    ui,
+                    format!("Ở đích đã có {names}. File trùng tên thì:"),
+                    p.text,
+                );
+                ui.horizontal(|ui| {
+                    for (conflict, text) in CHOICES {
+                        if button(ui, text).clicked() {
+                            action = Some(Action::Answer(i, conflict));
+                        }
+                    }
+                });
+            }
             State::Waiting(_) => {
                 label(ui, "Đang chờ", regular(12.0), p.muted);
             }
@@ -699,9 +803,17 @@ impl eframe::App for Copyra {
         if busy {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
-        if ctx.input(|i| i.viewport().close_requested()) && !self.closing && busy {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            self.asking_to_close = true;
+        if ctx.input(|i| i.viewport().close_requested()) {
+            if busy && !self.closing {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                self.asking_to_close = true;
+            } else if !self.leave() {
+                self.closing = false;
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                ctx.request_repaint();
+            }
+        } else if self.passing && self.view == View::Queue && self.all_well() {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
         }
         self.asking_to_close &= busy;
     }

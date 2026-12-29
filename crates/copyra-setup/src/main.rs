@@ -22,6 +22,7 @@ const GUI: &[u8] = include_bytes!(concat!(env!("COPYRA_DIST"), r"\copyra-gui.exe
 const CLI: &[u8] = include_bytes!(concat!(env!("COPYRA_DIST"), r"\copyra.exe"));
 
 const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Copyra";
+const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const CLASSES: &str = r"Software\Classes";
 const PASTE: (&str, &str) = ("Copyra.Paste", "Dán bằng Copyra");
 const COPY: (&str, &str) = ("Copyra.Copy", "Copy bằng Copyra…");
@@ -51,7 +52,51 @@ fn shortcut() -> Result<PathBuf> {
     Ok(folder("APPDATA")?.join(r"Microsoft\Windows\Start Menu\Programs\Copyra.lnk"))
 }
 
+/// Whether Ctrl+V in Explorer goes to Copyra.
+fn ctrl_v() -> bool {
+    let key = CURRENT_USER.open(RUN);
+    key.is_ok_and(|k| k.get_string("Copyra").is_ok())
+}
+
+/// Has the app turn that on or off, which also starts or stops its
+/// background process.
+fn set_ctrl_v(on: bool) -> Result<()> {
+    let status = Command::new(install_dir()?.join("copyra-gui.exe"))
+        .args(["--ctrl-v", if on { "on" } else { "off" }])
+        .current_dir(env::temp_dir())
+        .status()?;
+    if !status.success() {
+        return Err("Không đổi được cách xử lý Ctrl+V.".into());
+    }
+    Ok(())
+}
+
+/// Does `work` while the background process is stopped, as a running program
+/// cannot be replaced or deleted. Starts it again if that fails.
+fn without_agent(work: fn() -> Result<()>) -> Result<()> {
+    let was_on = ctrl_v() && install_dir()?.join("copyra-gui.exe").exists();
+    if was_on {
+        set_ctrl_v(false)?;
+    }
+    let result = work();
+    if result.is_err() && was_on {
+        let _ = set_ctrl_v(true);
+    }
+    result
+}
+
 fn install() -> Result<()> {
+    // Someone who turned Ctrl+V off keeps it off after an update.
+    let known = CURRENT_USER.open(UNINSTALL);
+    let turned_off = !ctrl_v() && known.is_ok_and(|k| k.get_u32("CtrlV").is_ok());
+    without_agent(install_files)?;
+    if !turned_off {
+        set_ctrl_v(true)?;
+    }
+    Ok(())
+}
+
+fn install_files() -> Result<()> {
     let dir = install_dir()?;
     fs::create_dir_all(&dir)?;
     let gui = dir.join("copyra-gui.exe");
@@ -98,11 +143,17 @@ fn install() -> Result<()> {
     key.set_u32("EstimatedSize", size as u32)?;
     key.set_u32("NoModify", 1)?;
     key.set_u32("NoRepair", 1)?;
+    // Tells later versions that this one knew about Ctrl+V.
+    key.set_u32("CtrlV", 1)?;
     refresh_explorer();
     Ok(())
 }
 
 fn uninstall() -> Result<()> {
+    without_agent(uninstall_files)
+}
+
+fn uninstall_files() -> Result<()> {
     let dir = install_dir()?;
     // Fails while the app is open, so this comes before anything is undone.
     for name in ["copyra-gui.exe", "copyra.exe"] {
@@ -177,7 +228,7 @@ fn main() {
     let question = if removing {
         "Gỡ Copyra khỏi máy này?"
     } else {
-        "Cài Copyra cho tài khoản này?\n\nBộ cài sẽ thêm Copyra vào menu Start và vào menu chuột phải của Explorer."
+        "Cài Copyra cho tài khoản này?\n\nBộ cài sẽ thêm Copyra vào menu Start và menu chuột phải của Explorer, đồng thời chạy nền để Ctrl+V trong Explorer copy bằng Copyra."
     };
     if !quiet && message(question, MB_YESNO | MB_ICONQUESTION) != IDYES {
         return;
@@ -195,7 +246,7 @@ fn main() {
             message("Đã gỡ Copyra.", MB_OK | MB_ICONINFORMATION);
         }
         Ok(()) => {
-            let text = "Đã cài xong.\n\nTrong Explorer: chọn file, bấm Ctrl+C, rồi bấm chuột phải vào thư mục đích và chọn \"Dán bằng Copyra\". Trên Windows 11, mục này nằm trong \"Show more options\" (Shift+F10).";
+            let text = "Đã cài xong.\n\nTừ giờ Ctrl+C rồi Ctrl+V trong Explorer sẽ copy bằng Copyra. Muốn tắt, mở Copyra và bỏ chọn \"Dùng Copyra khi bấm Ctrl+V trong Explorer\".";
             message(text, MB_OK | MB_ICONINFORMATION);
         }
     }

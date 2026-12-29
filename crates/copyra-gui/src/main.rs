@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod agent;
 mod app;
 mod clipboard;
 mod icon;
@@ -15,6 +16,8 @@ use app::Message;
 use eframe::egui::{IconData, Theme, ViewportBuilder};
 
 /// - `copyra-gui [NGUỒN]... [--to ĐÍCH]` fills in the form
+/// - `copyra-gui --agent` watches for Ctrl+V in Explorer
+/// - `copyra-gui --ctrl-v on|off` turns that on or off
 /// - `copyra-gui --paste ĐÍCH` copies what is on the clipboard right away
 fn arguments() -> Message {
     let full = |p: PathBuf| std::path::absolute(&p).unwrap_or(p);
@@ -24,7 +27,7 @@ fn arguments() -> Message {
         if arg == "--to" {
             dest = args.next().map(|p| full(p.into()));
         } else if arg == "--paste" {
-            let files = clipboard::files();
+            let files = clipboard::copied().files;
             return match args.next() {
                 Some(dir) if !files.is_empty() => Message::Paste(files, full(dir.into())),
                 _ => Message::EmptyClipboard,
@@ -40,17 +43,34 @@ fn arguments() -> Message {
 }
 
 fn main() -> eframe::Result {
+    let mut args = std::env::args().skip(1);
+    match args.next().as_deref() {
+        Some("--agent") => {
+            agent::run();
+            return Ok(());
+        }
+        Some("--ctrl-v") => {
+            let on = args.next().is_some_and(|a| a == "on");
+            std::process::exit(agent::set_enabled(on).is_err().into());
+        }
+        _ => {}
+    }
     let Some((message, server)) = instance::claim(arguments()) else {
         return Ok(());
     };
     let (send, messages) = mpsc::channel();
-    let _ = send.send(message);
     let context = Arc::new(OnceLock::new());
+    let closed = instance::Closed::default();
     if let Some(server) = server {
-        server.listen(send, context.clone());
+        server.listen(send, closed.clone(), context.clone());
     }
 
     let settings = settings::Settings::load();
+    let dark = settings.dark;
+    let mut app = app::Copyra::new(settings, messages, closed);
+    if app.begin(message) {
+        return Ok(());
+    }
     let icon = IconData {
         rgba: icon::draw(64),
         width: 64,
@@ -60,8 +80,8 @@ fn main() -> eframe::Result {
         viewport: ViewportBuilder::default()
             .with_title("Copyra")
             .with_icon(icon)
-            .with_inner_size([460.0, 420.0])
-            .with_min_inner_size([400.0, 370.0]),
+            .with_inner_size([460.0, 446.0])
+            .with_min_inner_size([400.0, 396.0]),
         centered: true,
         ..Default::default()
     };
@@ -70,13 +90,10 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             theme::install(&cc.egui_ctx);
-            cc.egui_ctx.set_theme(if settings.dark {
-                Theme::Dark
-            } else {
-                Theme::Light
-            });
+            cc.egui_ctx
+                .set_theme(if dark { Theme::Dark } else { Theme::Light });
             let _ = context.set(cc.egui_ctx.clone());
-            Ok(Box::new(app::Copyra::new(settings, messages)))
+            Ok(Box::new(app))
         }),
     )
 }

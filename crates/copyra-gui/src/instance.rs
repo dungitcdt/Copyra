@@ -6,14 +6,14 @@ use std::mem::ManuallyDrop;
 use std::os::windows::io::{FromRawHandle, RawHandle};
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::sleep;
 use std::time::Duration;
 
 use copyra_core::default_dir;
 use eframe::egui::Context;
 use windows::Win32::Foundation::HANDLE;
-use windows::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_INBOUND};
+use windows::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
 use windows::Win32::System::Pipes::*;
 use windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 use windows::core::HSTRING;
@@ -29,6 +29,9 @@ fn pipe_name() -> String {
 
 pub struct Server(HANDLE);
 
+/// Set once the app takes no more requests because it is about to exit.
+pub type Closed = Arc<Mutex<bool>>;
+
 // SAFETY: a pipe handle may be used from any thread.
 unsafe impl Send for Server {}
 
@@ -43,10 +46,10 @@ pub fn claim(message: Message) -> Option<(Message, Option<Server>)> {
         let pipe = unsafe {
             CreateNamedPipeW(
                 &HSTRING::from(&name),
-                PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
                 PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                 1,
-                0,
+                64,
                 64 * 1024,
                 0,
                 None,
@@ -55,11 +58,13 @@ pub fn claim(message: Message) -> Option<(Message, Option<Server>)> {
         if !pipe.is_invalid() {
             return Some((message, Some(Server(pipe))));
         }
-        if let Ok(mut pipe) = OpenOptions::new().write(true).open(&name) {
+        if let Ok(mut pipe) = OpenOptions::new().read(true).write(true).open(&name) {
             // Lets the open window come to the front.
             // SAFETY: takes a plain value; -1 means any process.
             let _ = unsafe { AllowSetForegroundWindow(u32::MAX) };
-            if pipe.write_all(encode(&message).as_bytes()).is_ok() {
+            // No answer means that the app is closing: then try again.
+            let sent = pipe.write_all(encode(&message).as_bytes());
+            if sent.is_ok() && pipe.read_exact(&mut [0]).is_ok() {
                 return None;
             }
         }
@@ -71,7 +76,7 @@ pub fn claim(message: Message) -> Option<(Message, Option<Server>)> {
 
 impl Server {
     /// Passes on requests for as long as the app runs.
-    pub fn listen(self, send: Sender<Message>, context: Arc<OnceLock<Context>>) {
+    pub fn listen(self, send: Sender<Message>, closed: Closed, context: Arc<OnceLock<Context>>) {
         std::thread::spawn(move || {
             let pipe = self;
             // SAFETY: the handle is open and owned by this thread, and never
@@ -82,25 +87,42 @@ impl Server {
                 // Fails if a client was quicker than this call, which is fine.
                 // SAFETY: see above; not overlapped.
                 let _ = unsafe { ConnectNamedPipe(pipe.0, None) };
-                let mut text = String::new();
-                // The end of the pipe shows as an error or as the end of file.
-                let _ = file.read_to_string(&mut text);
-                // SAFETY: see above.
-                let _ = unsafe { DisconnectNamedPipe(pipe.0) };
-                if let Some(message) = decode(&text) {
-                    if send.send(message).is_err() {
-                        return;
+                let message = receive(&mut *file);
+                let nothing = message.is_none();
+                if let Some(message) = message {
+                    // Holding the lock, so that the app cannot close between
+                    // taking the message and answering.
+                    let closed = closed.lock().unwrap();
+                    if !*closed && send.send(message).is_ok() && file.write_all(&[1]).is_ok() {
+                        // Waits until the answer was read.
+                        let _ = file.sync_all();
                     }
+                    drop(closed);
                     if let Some(context) = context.get() {
                         context.request_repaint();
                     }
-                } else if text.is_empty() {
+                }
+                // SAFETY: see above.
+                let _ = unsafe { DisconnectNamedPipe(pipe.0) };
+                if nothing {
                     // Never spin if connecting keeps failing.
                     sleep(Duration::from_millis(10));
                 }
             }
         });
     }
+}
+
+fn receive(pipe: &mut impl Read) -> Option<Message> {
+    let (mut bytes, mut part) = (Vec::new(), [0; 4096]);
+    // Paths are absolute, so none of them can look like the last line.
+    while !bytes.ends_with(b"\nend\n") {
+        match pipe.read(&mut part) {
+            Ok(n) if n > 0 => bytes.extend(&part[..n]),
+            _ => return None,
+        }
+    }
+    decode(std::str::from_utf8(&bytes).ok()?)
 }
 
 /// One line per path: names cannot contain line breaks. The last line shows
@@ -148,7 +170,7 @@ mod tests {
         ] {
             let text = encode(&m);
             assert_eq!(decode(&text[..text.len() - 1]), None);
-            assert_eq!(decode(&text), Some(m));
+            assert_eq!(receive(&mut text.as_bytes()), Some(m));
         }
     }
 }

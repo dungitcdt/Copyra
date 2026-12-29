@@ -8,9 +8,11 @@ publish.workspace = true
 copyra-core.workspace = true
 eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow"] }
 rfd = "0.18"
+windows-registry = "0.101"
 windows = { version = "0.101", features = [
   "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_DataExchange",
-  "Win32_System_IO", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Pipes", "Win32_UI_Shell",
+  "Win32_System_Com", "Win32_System_IO", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Pipes", "Win32_System_Threading",
+  "Win32_System_Variant", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_Common",
   "Win32_UI_WindowsAndMessaging",
 ] }
 

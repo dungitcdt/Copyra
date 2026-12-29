@@ -9,9 +9,17 @@ entry in Explorer's right-click menu, and a command line tool.
 
 ## Use
 
-Copy files in Explorer with Ctrl+C, right-click the destination folder and
-choose **Dán bằng Copyra**. On Windows 11 the entry is under *Show more
-options* (Shift+F10). Or open Copyra and drop files on its window.
+Once installed, Ctrl+C and Ctrl+V in Explorer copy with Copyra. Short copies
+finish without a window; longer ones show their progress, and Copyra asks what
+to do when files already exist. A small background process watches for Ctrl+V in
+Explorer's file lists only; turn it off in Copyra's window.
+
+Still done by Explorer: moving (Ctrl+X), duplicating within a folder, folders
+that need administrator rights, and pasting with the toolbar or the regular
+menu entry. Ctrl+Z does not undo what Copyra copied.
+
+You can also right-click a folder and choose **Dán bằng Copyra** (on Windows 11
+under *Show more options*, Shift+F10), or drop files on Copyra's window.
 
 ```powershell
 copyra D:\Photos E:\Backup            # copies into E:\Backup\Photos

@@ -4,12 +4,23 @@ use std::path::PathBuf;
 use std::thread::sleep;
 use std::time::Duration;
 
-use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
-use windows::Win32::System::Ole::CF_HDROP;
-use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+use windows::Win32::Foundation::HGLOBAL;
+use windows::Win32::System::DataExchange::{
+    CloseClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW,
+};
+use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+use windows::Win32::System::Ole::{CF_HDROP, DROPEFFECT_MOVE};
+use windows::Win32::UI::Shell::{CFSTR_PREFERREDDROPEFFECT, DragQueryFileW, HDROP};
 
-/// The files and folders copied in Explorer.
-pub fn files() -> Vec<PathBuf> {
+#[derive(Default)]
+pub struct Copied {
+    pub files: Vec<PathBuf>,
+    /// Ctrl+X: they should be moved, not copied.
+    pub cut: bool,
+}
+
+/// The files and folders copied or cut in Explorer.
+pub fn copied() -> Copied {
     // Another program may be using the clipboard for a moment.
     // SAFETY: opened without an owner window and closed below.
     let open = (0..20).any(|_| {
@@ -20,16 +31,26 @@ pub fn files() -> Vec<PathBuf> {
         ok
     });
     if !open {
-        return Vec::new();
+        return Copied::default();
     }
-    // SAFETY: the clipboard stays open while its data is read.
+    // SAFETY: the clipboard stays open while its data is read, and the effect
+    // is a number of four bytes, checked against the size of the data.
     unsafe {
-        let found = match GetClipboardData(u32::from(CF_HDROP.0)) {
+        let files = match GetClipboardData(u32::from(CF_HDROP.0)) {
             Ok(data) => names(HDROP(data.0)),
             Err(_) => Vec::new(),
         };
+        let format = RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT);
+        let cut = GetClipboardData(format).is_ok_and(|data| {
+            let data = HGLOBAL(data.0);
+            let at = GlobalLock(data).cast::<u32>();
+            let fits = !at.is_null() && GlobalSize(data) >= size_of::<u32>();
+            let cut = fits && at.read_unaligned() & DROPEFFECT_MOVE.0 != 0;
+            let _ = GlobalUnlock(data);
+            cut
+        });
         let _ = CloseClipboard();
-        found
+        Copied { files, cut }
     }
 }
 
